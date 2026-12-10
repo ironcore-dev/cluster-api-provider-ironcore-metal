@@ -385,6 +385,64 @@ var _ = Describe("IroncoreMetalMachine Controller", func() {
 			})
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("not controlled by"))
+
+			Expect(get(metalMachine)).To(Succeed())
+			Expect(metalMachine).To(haveCondition(infrav1alpha1.IroncoreMetalMachineServerClaimReadyCondition, metav1.ConditionUnknown, infrav1alpha1.IroncoreMetalMachineServerClaimInternalErrorReason))
+		})
+
+		It("should not report an unowned replacement ServerClaim as bound once the machine is provisioned", func() {
+			_, err := controllerReconciler.Reconcile(ctx, reconcile.Request{
+				NamespacedName: client.ObjectKeyFromObject(metalMachine),
+			})
+			Expect(err).NotTo(HaveOccurred())
+
+			serverClaim := &metalv1alpha1.ServerClaim{}
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(metalMachine), serverClaim)).To(Succeed())
+			serverClaim.Status.Phase = metalv1alpha1.PhaseBound
+			Expect(k8sClient.Status().Update(ctx, serverClaim)).To(Succeed())
+
+			_, err = controllerReconciler.Reconcile(ctx, reconcile.Request{
+				NamespacedName: client.ObjectKeyFromObject(metalMachine),
+			})
+			Expect(err).NotTo(HaveOccurred())
+			Eventually(func() bool {
+				Expect(get(metalMachine)).To(Succeed())
+				return metalMachine.Status.Initialization.Provisioned != nil && *metalMachine.Status.Initialization.Provisioned
+			}).Should(BeTrue())
+
+			By("Replacing the ServerClaim with a bound one this machine doesn't control")
+			Expect(k8sClient.Delete(ctx, serverClaim)).To(Succeed())
+			replacement := &metalv1alpha1.ServerClaim{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      metalMachine.Name,
+					Namespace: metalMachine.Namespace,
+				},
+				Spec: metalv1alpha1.ServerClaimSpec{
+					Power: metalv1alpha1.PowerOn,
+					Image: "test-image",
+				},
+			}
+			Eventually(func() error {
+				return k8sClient.Create(ctx, replacement)
+			}).Should(Succeed())
+			replacement.Status.Phase = metalv1alpha1.PhaseBound
+			Expect(k8sClient.Status().Update(ctx, replacement)).To(Succeed())
+
+			_, err = controllerReconciler.Reconcile(ctx, reconcile.Request{
+				NamespacedName: client.ObjectKeyFromObject(metalMachine),
+			})
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("not controlled by"))
+
+			Expect(get(metalMachine)).To(Succeed())
+			Expect(metalMachine).To(SatisfyAll(
+				haveCondition(infrav1alpha1.IroncoreMetalMachineServerClaimReadyCondition, metav1.ConditionUnknown, infrav1alpha1.IroncoreMetalMachineServerClaimInternalErrorReason),
+				haveCondition(infrav1alpha1.IroncoreMetalMachineReadyCondition, metav1.ConditionUnknown, infrav1alpha1.IroncoreMetalMachineReadyUnknownReason),
+			))
+
+			By("Not adopting the replacement")
+			Expect(get(replacement)).To(Succeed())
+			Expect(metav1.IsControlledBy(replacement, metalMachine)).To(BeFalse())
 		})
 
 		It("should reconcile an existing ServerClaim without fetching the bootstrap data secret", func() {

@@ -329,6 +329,15 @@ func (r *IroncoreMetalMachineReconciler) reconcileNormal(ctx context.Context, ma
 		claimExists = false
 	}
 
+	// A ServerClaim with this name that this IroncoreMetalMachine doesn't control (left over,
+	// hand-made, or a replacement created after the original was deleted) is never adopted:
+	// its state says nothing about this machine. This also covers provisioned machines, so the
+	// ProviderID, which is derived from the claim key, is not repaired to point at it either.
+	if claimExists && !metav1.IsControlledBy(serverClaim, metalMachine) {
+		setServerClaimInternalError(metalMachine)
+		return ctrl.Result{}, fmt.Errorf("ServerClaim %s not controlled by IroncoreMetalMachine %s", claimKey, metalMachine.Name)
+	}
+
 	// Nothing left to provision once the machine is provisioned; CAPI core handles the
 	// Node lifecycle from here. Matches the already-provisioned short-circuit in
 	// CAPDO and CAPM3 and avoids re-patching ServerClaim ownership on every event.
@@ -365,11 +374,6 @@ func (r *IroncoreMetalMachineReconciler) reconcileNormal(ctx context.Context, ma
 			})
 		}
 		return ctrl.Result{}, nil
-	}
-
-	if claimExists && !metav1.IsControlledBy(serverClaim, metalMachine) {
-		setServerClaimInternalError(metalMachine)
-		return ctrl.Result{}, fmt.Errorf("ServerClaim %s not controlled by IroncoreMetalMachine %s", claimKey, metalMachine.Name)
 	}
 
 	var bootstrapSecret *corev1.Secret
