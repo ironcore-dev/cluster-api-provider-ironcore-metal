@@ -90,6 +90,10 @@ const (
 	// not bound to a Server yet.
 	IroncoreMetalMachineServerClaimWaitingForBoundReason = "WaitingForServerClaimBound"
 
+	// IroncoreMetalMachineServerClaimNotFoundReason surfaces when the ServerClaim of a provisioned
+	// IroncoreMetalMachine no longer exists. It is not recreated.
+	IroncoreMetalMachineServerClaimNotFoundReason = "ServerClaimNotFound"
+
 	// IroncoreMetalMachineServerClaimIgnitionFailedReason surfaces when the ignition cannot be built,
 	// e.g. because the bootstrap data or the metadata is not valid JSON.
 	IroncoreMetalMachineServerClaimIgnitionFailedReason = "IgnitionFailed"

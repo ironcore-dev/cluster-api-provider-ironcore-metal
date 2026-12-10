@@ -433,6 +433,7 @@ var _ = Describe("IroncoreMetalMachine Controller", func() {
 				Expect(get(metalMachine)).To(Succeed())
 				return metalMachine.Status.Initialization.Provisioned != nil && *metalMachine.Status.Initialization.Provisioned
 			}).Should(BeTrue())
+			Expect(metalMachine).To(haveCondition(infrav1alpha1.IroncoreMetalMachineServerClaimReadyCondition, metav1.ConditionTrue, infrav1alpha1.IroncoreMetalMachineServerClaimBoundReason))
 
 			// Deleting the ServerClaim must not trigger recreation while provisioned.
 			Expect(k8sClient.Delete(ctx, serverClaim)).To(Succeed())
@@ -444,6 +445,48 @@ var _ = Describe("IroncoreMetalMachine Controller", func() {
 
 			recreated := &metalv1alpha1.ServerClaim{}
 			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(metalMachine), recreated))).To(BeTrue())
+
+			By("Reporting that the ServerClaim no longer exists")
+			Expect(get(metalMachine)).To(Succeed())
+			Expect(metalMachine).To(SatisfyAll(
+				haveCondition(infrav1alpha1.IroncoreMetalMachineServerClaimReadyCondition, metav1.ConditionFalse, infrav1alpha1.IroncoreMetalMachineServerClaimNotFoundReason),
+				haveCondition(infrav1alpha1.IroncoreMetalMachineReadyCondition, metav1.ConditionFalse, infrav1alpha1.IroncoreMetalMachineNotReadyReason),
+			))
+			Expect(metalMachine.Status.Initialization.Provisioned).To(HaveValue(BeTrue()))
+		})
+
+		It("should repair a missing ProviderID once the machine is already provisioned", func() {
+			_, err := controllerReconciler.Reconcile(ctx, reconcile.Request{
+				NamespacedName: client.ObjectKeyFromObject(metalMachine),
+			})
+			Expect(err).NotTo(HaveOccurred())
+
+			serverClaim := &metalv1alpha1.ServerClaim{}
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(metalMachine), serverClaim)).To(Succeed())
+			serverClaim.Status.Phase = metalv1alpha1.PhaseBound
+			Expect(k8sClient.Status().Update(ctx, serverClaim)).To(Succeed())
+
+			_, err = controllerReconciler.Reconcile(ctx, reconcile.Request{
+				NamespacedName: client.ObjectKeyFromObject(metalMachine),
+			})
+			Expect(err).NotTo(HaveOccurred())
+			Eventually(func() bool {
+				Expect(get(metalMachine)).To(Succeed())
+				return metalMachine.Status.Initialization.Provisioned != nil && *metalMachine.Status.Initialization.Provisioned
+			}).Should(BeTrue())
+
+			// Simulate a spec patch that failed while the status patch succeeded.
+			Eventually(Update(metalMachine, func() {
+				metalMachine.Spec.ProviderID = ""
+			})).Should(Succeed())
+
+			_, err = controllerReconciler.Reconcile(ctx, reconcile.Request{
+				NamespacedName: client.ObjectKeyFromObject(metalMachine),
+			})
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(get(metalMachine)).To(Succeed())
+			Expect(metalMachine.Spec.ProviderID).To(Equal(fmt.Sprintf("metal://%s/%s", namespace, metalMachine.Name)))
 		})
 
 		It("should map an IroncoreMetalCluster using the owning Cluster name before it is ready", func() {
@@ -507,6 +550,31 @@ var _ = Describe("IroncoreMetalMachine Controller", func() {
 
 				Expect(err).To(HaveOccurred())
 				Expect(apierrors.IsNotFound(err)).To(BeTrue())
+			})
+		})
+		When("the referenced IroncoreMetalCluster does not exist", func() {
+			BeforeEach(func() {
+				cluster.Spec.InfrastructureRef.Name = "missing-metal-cluster"
+			})
+
+			It("should not add the finalizer, so the machine can still be deleted", func() {
+				// The shared setup adds the finalizer by hand; start without it.
+				Expect(clientutils.PatchRemoveFinalizer(ctx, k8sClient, metalMachine, IroncoreMetalMachineFinalizer)).To(Succeed())
+
+				result, err := controllerReconciler.Reconcile(ctx, reconcile.Request{
+					NamespacedName: client.ObjectKeyFromObject(metalMachine),
+				})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(result).To(Equal(ctrl.Result{}))
+
+				Expect(get(metalMachine)).To(Succeed())
+				Expect(metalMachine.Finalizers).NotTo(ContainElement(IroncoreMetalMachineFinalizer))
+
+				By("Deleting the machine without the IroncoreMetalCluster")
+				Expect(k8sClient.Delete(ctx, metalMachine)).To(Succeed())
+				Eventually(func() bool {
+					return apierrors.IsNotFound(get(metalMachine))
+				}).Should(BeTrue())
 			})
 		})
 		When("the ipam config is present in the metal machine", func() {

@@ -142,13 +142,6 @@ func (r *IroncoreMetalMachineReconciler) Reconcile(ctx context.Context, req ctrl
 		return ctrl.Result{}, err
 	}
 
-	// Add the finalizer before creating any resources and before the scope's patch helper takes
-	// its snapshot, so it is persisted before the first ServerClaim, ignition secret or
-	// IPAddressClaim exists. The resulting watch event re-enqueues the object.
-	if finalizerAdded, err := finalizers.EnsureFinalizer(ctx, r.Client, metalMachine, IroncoreMetalMachineFinalizer); err != nil || finalizerAdded {
-		return ctrl.Result{}, err
-	}
-
 	metalClusterName := client.ObjectKey{
 		Namespace: metalMachine.Namespace,
 		Name:      cluster.Spec.InfrastructureRef.Name,
@@ -160,6 +153,15 @@ func (r *IroncoreMetalMachineReconciler) Reconcile(ctx context.Context, req ctrl
 			logger.Info("IroncoreMetalCluster is not available yet")
 			return ctrl.Result{}, nil
 		}
+		return ctrl.Result{}, err
+	}
+
+	// Add the finalizer before creating any resources and before the scope's patch helper takes
+	// its snapshot, so it is persisted before the first ServerClaim, ignition secret or
+	// IPAddressClaim exists. It is only added once the IroncoreMetalCluster exists: without it the
+	// lookup above returns before the deletion check, so a finalizer added earlier would block
+	// deletion. The resulting watch event re-enqueues the object.
+	if finalizerAdded, err := finalizers.EnsureFinalizer(ctx, r.Client, metalMachine, IroncoreMetalMachineFinalizer); err != nil || finalizerAdded {
 		return ctrl.Result{}, err
 	}
 
@@ -316,19 +318,6 @@ func (r *IroncoreMetalMachineReconciler) reconcileNormal(ctx context.Context, ma
 		return ctrl.Result{}, nil
 	}
 
-	// Nothing left to do once the machine is provisioned; CAPI core handles the
-	// Node lifecycle from here. Matches the already-provisioned short-circuit in
-	// CAPDO and CAPM3 and avoids re-patching ServerClaim ownership on every event.
-	if ptr.Deref(metalMachine.Status.Initialization.Provisioned, false) {
-		// Machines provisioned before the conditions were introduced don't have them yet.
-		conditions.Set(metalMachine, metav1.Condition{
-			Type:   infrav1alpha1.IroncoreMetalMachineServerClaimReadyCondition,
-			Status: metav1.ConditionTrue,
-			Reason: infrav1alpha1.IroncoreMetalMachineServerClaimBoundReason,
-		})
-		return ctrl.Result{}, nil
-	}
-
 	serverClaim := &metalv1alpha1.ServerClaim{}
 	claimKey := client.ObjectKey{Namespace: metalMachine.Namespace, Name: metalMachine.Name}
 	claimExists := true
@@ -338,6 +327,44 @@ func (r *IroncoreMetalMachineReconciler) reconcileNormal(ctx context.Context, ma
 			return ctrl.Result{}, fmt.Errorf("failed to get ServerClaim: %w", err)
 		}
 		claimExists = false
+	}
+
+	// Nothing left to provision once the machine is provisioned; CAPI core handles the
+	// Node lifecycle from here. Matches the already-provisioned short-circuit in
+	// CAPDO and CAPM3 and avoids re-patching ServerClaim ownership on every event.
+	// Only the ServerClaim's current state is reported; it is not recreated.
+	if ptr.Deref(metalMachine.Status.Initialization.Provisioned, false) {
+		// Repair a ProviderID lost to a partially failed patch: the patch helper patches the
+		// spec and the status separately, so Provisioned can be persisted without it. It is
+		// derived from the claim key, so it doesn't depend on the claim still existing.
+		if metalMachine.Spec.ProviderID == "" {
+			metalMachine.Spec.ProviderID = providerID(claimKey)
+			machineScope.Info("Repaired ProviderID in IroncoreMetalMachine", "ProviderID", metalMachine.Spec.ProviderID)
+		}
+
+		switch {
+		case !claimExists:
+			conditions.Set(metalMachine, metav1.Condition{
+				Type:    infrav1alpha1.IroncoreMetalMachineServerClaimReadyCondition,
+				Status:  metav1.ConditionFalse,
+				Reason:  infrav1alpha1.IroncoreMetalMachineServerClaimNotFoundReason,
+				Message: fmt.Sprintf("ServerClaim %s not found", claimKey.Name),
+			})
+		case serverClaim.Status.Phase != metalv1alpha1.PhaseBound:
+			conditions.Set(metalMachine, metav1.Condition{
+				Type:    infrav1alpha1.IroncoreMetalMachineServerClaimReadyCondition,
+				Status:  metav1.ConditionFalse,
+				Reason:  infrav1alpha1.IroncoreMetalMachineServerClaimWaitingForBoundReason,
+				Message: fmt.Sprintf("ServerClaim %s is not bound, current phase: %s", claimKey.Name, serverClaim.Status.Phase),
+			})
+		default:
+			conditions.Set(metalMachine, metav1.Condition{
+				Type:   infrav1alpha1.IroncoreMetalMachineServerClaimReadyCondition,
+				Status: metav1.ConditionTrue,
+				Reason: infrav1alpha1.IroncoreMetalMachineServerClaimBoundReason,
+			})
+		}
+		return ctrl.Result{}, nil
 	}
 
 	if claimExists && !metav1.IsControlledBy(serverClaim, metalMachine) {
@@ -461,7 +488,7 @@ func (r *IroncoreMetalMachineReconciler) reconcileNormal(ctx context.Context, ma
 	}
 
 	// The ProviderID is persisted by the scope's patch helper, like the status.
-	metalMachine.Spec.ProviderID = fmt.Sprintf("metal://%s/%s", serverClaim.Namespace, serverClaim.Name)
+	metalMachine.Spec.ProviderID = providerID(claimKey)
 	machineScope.Info("Set ProviderID in IroncoreMetalMachine", "ProviderID", metalMachine.Spec.ProviderID)
 
 	conditions.Set(metalMachine, metav1.Condition{
@@ -496,6 +523,12 @@ func setServerClaimInternalError(metalMachine *infrav1alpha1.IroncoreMetalMachin
 		Reason:  infrav1alpha1.IroncoreMetalMachineServerClaimInternalErrorReason,
 		Message: internalErrorMessage,
 	})
+}
+
+// providerID returns the ProviderID of the IroncoreMetalMachine whose ServerClaim has the
+// given key.
+func providerID(claimKey client.ObjectKey) string {
+	return fmt.Sprintf("metal://%s/%s", claimKey.Namespace, claimKey.Name)
 }
 
 func (r *IroncoreMetalMachineReconciler) createServerClaimResources(ctx context.Context, machineScope *scope.MachineScope, bootstrapSecret *corev1.Secret, ipAddressesMetadata map[string]any) (*metalv1alpha1.ServerClaim, error) {
