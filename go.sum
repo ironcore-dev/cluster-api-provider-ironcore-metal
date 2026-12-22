@@ -139,8 +139,8 @@ github.com/inconshreveable/mousetrap v1.1.0 h1:wN+x4NVGpMsO7ErUn/mUI3vEoE6Jt13X2
 github.com/inconshreveable/mousetrap v1.1.0/go.mod h1:vpF70FUmC8bwa3OWnCshd2FqLfsEA9PFc4w1p2J65bw=
 github.com/ironcore-dev/controller-utils v0.15.1 h1:m7ucpzQgMYBF8adnPTesmJ5Ca2lsXVJVKGJVhA1TVx8=
 github.com/ironcore-dev/controller-utils v0.15.1/go.mod h1:E/3nSv9TxRtSGpejWMwLTxbb9fknTcPhcA8moHXa0sY=
-github.com/ironcore-dev/metal-operator v0.8.0 h1:g2/x0sBFF3ZzmAqvwwGTHBljOad4tBxUOHdYokdIaGk=
-github.com/ironcore-dev/metal-operator v0.8.0/go.mod h1:x7eOmGydQJnPZufPh+1ucUvrQkrhXzTZoicpQzlqTKE=
+github.com/ironcore-dev/metal-operator v0.8.1 h1:LEQECu98MEssH7wTpLnuAVd3UoQZWD42E7j0nIg6z3Q=
+github.com/ironcore-dev/metal-operator v0.8.1/go.mod h1:x7eOmGydQJnPZufPh+1ucUvrQkrhXzTZoicpQzlqTKE=
 github.com/joshdk/go-junit v1.0.0 h1:S86cUKIdwBHWwA6xCmFlf3RTLfVXYQfvanM5Uh+K6GE=
 github.com/joshdk/go-junit v1.0.0/go.mod h1:TiiV0PqkaNfFXjEiyjWM3XXrhVyCa1K4Zfga6W52ung=
 github.com/json-iterator/go v1.1.12 h1:PV8peI4a0ysnczrg+LtxykD8LfKY9ML6u2jnxaEnrnM=
