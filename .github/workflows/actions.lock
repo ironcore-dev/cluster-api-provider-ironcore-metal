@@ -8,6 +8,8 @@ workflows:
         - 'actions/setup-go@v7.1.0'
     '.github/workflows/clean-cache.yml':
         - 'actions/checkout@v7.0.1'
+    '.github/workflows/create-release-branch.yml':
+        - 'actions/checkout@v7.0.1'
     '.github/workflows/kustomize-validation.yml':
         - 'actions/checkout@v7.0.1'
         - 'imranismail/setup-kustomize@v3.0.0'
