@@ -1,0 +1,3 @@
+_extends: release-drafter.yml
+# The initial minor release targets main, so select maintenance releases by version.
+filter-by-commitish: false
